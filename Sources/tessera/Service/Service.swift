@@ -119,6 +119,19 @@ final class TesseraService: Service {
 		let nostrRequests = NostrRequestsStore()
 		let tesseraDB = try TesseraDB.openTessera(base: databasePath, memoryMapSize: size_t(databasePath.getFileSize() + 512 * 1024 * 1024 * 1024), logLevel: self.logLevel)
 
+		// One-time migration: seed per-application membership from existing
+		// event authors (idempotent no-op once seeded). This closes the
+		// cross-tenant read hole — kinds below 40,000 bypass access-level
+		// gates by design, so application membership is the per-user boundary.
+		do {
+			let seeded = try tesseraDB.seedApplicationACLFromAuthors(logLevel: self.logLevel)
+			if seeded > 0 {
+				cliLogger.info("seeded application ACLs with \(seeded) existing author(s)")
+			}
+		} catch {
+			cliLogger.error("application ACL seed failed: \(String(describing: error))")
+		}
+
 		// Peer transactions (events in, requests served, sync rounds) are recorded to a
 		// small JSONL file next to the database; the admin CLI/webui read it back.
 		let txLog = PeerTransactionLog(base: databasePath, logLevel: self.logLevel)
@@ -234,10 +247,13 @@ final class TesseraService: Service {
 											await nostrRequests.set(request, for: peerInfo.publicKey)
 											
 											let signedEvents: [TesseraSignedEvent]
+											// Gate on the WireGuard transport identity, NOT the
+											// self-claimed `request.user`: the peer key is
+											// unforgeable, the REQ field is not.
 											if request.fetchHistory.bool {
-												signedEvents = try tesseraDB.queryEventsByDumbFilter(filters: request.filters, user: request.user)
+												signedEvents = try tesseraDB.queryEventsByDumbFilter(filters: request.filters, user: peerInfo.publicKey)
 											} else {
-												signedEvents = try tesseraDB.queryEventsBySmartFilter(filters: request.filters, user: request.user)
+												signedEvents = try tesseraDB.queryEventsBySmartFilter(filters: request.filters, user: peerInfo.publicKey)
 											}
 											
 											cliLogger.debug("Found \(signedEvents.count) events from REQ Message")
@@ -288,6 +304,15 @@ final class TesseraService: Service {
 													type: "event",
 													detail: "rejected: no write access for kind \(event.unsignedEvent.kind.RAW_native()) (notice sent)"
 												)
+											} catch ApplicationACLError.notMember {
+												try writeToInterface(publicKey: peerInfo.publicKey, data: NOSTR_message_NOTICE(noticeText: "Not a member of application \(event.unsignedEvent.application.RAW_native())"))
+												cliLogger.debug("Scribe FAILED: application membership required")
+												txLog.record(
+													peer: String(RAW_base64.encode(peerInfo.publicKey)),
+													direction: "inbound",
+													type: "event",
+													detail: "rejected: not a member of application \(event.unsignedEvent.application.RAW_native()) (notice sent)"
+												)
 											} catch LMDBError.mapFull {
 												cliLogger.critical("RELAY STORAGE EXHAUSTED (mapFull): the LMDB database is full; new events cannot be stored. Free disk space / grow the LMDB mmap to resume writes. Peer: \(String(describing: peerInfo.publicKey))")
 												throw LMDBError.mapFull
@@ -319,6 +344,13 @@ final class TesseraService: Service {
 												var publisherCovered = false
 												let allRequests = await nostrRequests.all()
 												for (peerKey, requests) in allRequests {
+													// Live fan-out membership gate: never deliver an event to a
+													// peer that is not a member of the event's application. This
+													// is the only guard on the push path (filters are client-supplied
+													// and match on content, not authorization).
+													guard (try? tesseraDB.isApplicationMember(user: peerKey, application: event.unsignedEvent.application)) == true else {
+														continue
+													}
 													for request in requests {
 														cliLogger.debug("Checking if request filter matches deletion message")
 														// Deliver if the subscription matches the deletion event itself
@@ -344,6 +376,10 @@ final class TesseraService: Service {
 											} else {
 												let allRequests = await nostrRequests.all()
 												for (peerKey, requests) in allRequests {
+													// Live fan-out membership gate (see the deletion branch above).
+													guard (try? tesseraDB.isApplicationMember(user: peerKey, application: event.unsignedEvent.application)) == true else {
+														continue
+													}
 													for request in requests {
 														cliLogger.debug("Checking if request filter matches message")
 														// If the event matches any current filters, then send it over.

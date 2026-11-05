@@ -113,6 +113,12 @@ extension TesseraTests {
 				tags: [userRefTag(aliceEd25519PublicKey), userRefTag(bobEd25519PublicKey), genericRefTag("ad", "Admin Tag")], application: 0,
 				kind: 10000, content: ByteBuffer(string: "Admin Content")).sign(as: adminEd25519PrivateKey)
 			try tesseraDB.scribeNewEvent(signedEvent: aliceSignedEvent, logLevel: .info)
+
+			// The application ACL gates writes once an application has members;
+			// this suite's fixtures write into each other's applications, so
+			// grant the co-tenant memberships before their first writes.
+			try tesseraDB.grantApplication(user: bobEd25519PublicKey, application: NOSTR_application(RAW_native: 0))
+			try tesseraDB.grantApplication(user: adminEd25519PublicKey, application: NOSTR_application(RAW_native: 0))
 			try tesseraDB.scribeNewEvent(signedEvent: bobSignedEvent, logLevel: .info)
 			try tesseraDB.scribeNewEvent(signedEvent: adminSignedEvent, logLevel: .info)
 		}
@@ -525,7 +531,7 @@ extension TesseraTests {
 							genericRefTag(String(tagNames.randomElement()!), tagValues.randomElement()!)], application: application,
 					kind: kind,
 					content: ByteBuffer(string: "")).sign(as: author.1)
-				try tesseraDB.scribeNewEvent(signedEvent: signedEvent, logLevel: .warning)
+				try tesseraDB.scribeNewEvent(signedEvent: signedEvent, logLevel: .warning, enforceApplicationMembership: false)
 			}
 			cliLogger.info("Database Size: ")
 		

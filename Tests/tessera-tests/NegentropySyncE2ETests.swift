@@ -81,6 +81,15 @@ final class NegentropySyncE2ETests {
 			kind: 30000, content: ByteBuffer(string: "Bob sync content")).sign(as: bobEd25519PrivateKey)
 		try bobDB.scribeNewUser(signedEvent: bobProfileEvent, logLevel: .error)
 		try bobDB.scribeNewEvent(signedEvent: bobNoteEvent, logLevel: .error)
+
+		// Co-tenant grants: sync tests write each side's events into both
+		// databases, and the application ACL gates writes once an application
+		// has members.
+		try aliceDB.grantApplication(user: bobEd25519PublicKey, application: NOSTR_application(RAW_native: 0))
+		try aliceDB.grantApplication(user: bobEd25519PublicKey, application: NOSTR_application(RAW_native: 1))
+		try bobDB.grantApplication(user: aliceEd25519PublicKey, application: NOSTR_application(RAW_native: 0))
+		try bobDB.grantApplication(user: aliceEd25519PublicKey, application: NOSTR_application(RAW_native: 1))
+		try bobDB.grantApplication(user: bobEd25519PublicKey, application: NOSTR_application(RAW_native: 0))
 	}
 
 	deinit {
@@ -498,6 +507,11 @@ final class NegentropySyncE2ETests {
 		try a.scribeNewUser(signedEvent: bobProfileEvent, logLevel: .error)
 		try b.scribeNewUser(signedEvent: bobProfileEvent, logLevel: .error)
 		try b.scribeNewUser(signedEvent: aliceProfileEvent, logLevel: .error)
+		// Co-tenant grants (see the suite init): both sides write app 0.
+		try a.grantApplication(user: bobEd25519PublicKey, application: NOSTR_application(RAW_native: 0))
+		try b.grantApplication(user: aliceEd25519PublicKey, application: NOSTR_application(RAW_native: 0))
+		try a.grantApplication(user: aliceEd25519PublicKey, application: NOSTR_application(RAW_native: 0))
+		try b.grantApplication(user: bobEd25519PublicKey, application: NOSTR_application(RAW_native: 0))
 		if n > 0 {
 			let dayBase = Calendar.current.date(byAdding: .day, value: -30, to: Date())!
 			for i in 0..<n {

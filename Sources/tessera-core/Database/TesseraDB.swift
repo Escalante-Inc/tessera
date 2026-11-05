@@ -21,7 +21,7 @@ public typealias TesseraSignedEvent = NOSTR_event_signed<UnsignedEvent<ByteBuffe
 /// `file:` is omitted so the environment name is a runtime parameter
 /// (`fileName:`), matching the original per-tenant on-disk layout at
 /// `<base>/<environment>.mdb` with `.noSubDir`.
-@MDB_environment(flags: [.noSubDir], maxReaders: 64, maxDBs: 8, mode: [.ownerReadWriteExecute, .groupReadExecute, .otherReadExecute])
+@MDB_environment(flags: [.noSubDir], maxReaders: 64, maxDBs: 10, mode: [.ownerReadWriteExecute, .groupReadExecute, .otherReadExecute])
 public struct TesseraDB: Sendable {
 	/// The raw environment handle. Used directly by the concord sync driver
 	/// (which opens its own transaction on a dedicated round thread) and by the
@@ -54,6 +54,14 @@ public struct TesseraDB: Sendable {
 
 	@MDB_table(name: "ReplaceableEvents")
 	internal let replaceableEvents: Database.DupSort<ReplaceableKey, DatedID>
+
+	/// Per-application membership. Maps an application id to the public keys
+	/// authorized to read (and write) that application's events. Seeded from
+	/// existing event authors on first open; maintained via the admin CLI
+	/// (`tessera admin apps grant/revoke`). An application with no members is
+	/// adoptable: its first writer becomes a member.
+	@MDB_table(name: "ApplicationACL")
+	internal let applicationACL: Database.DupSort<NOSTR_application, PublicKey>
 
 	/// The raw environment handle, used by the concord sync driver (which opens
 	/// its own transaction on a dedicated round thread).

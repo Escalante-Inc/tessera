@@ -68,6 +68,9 @@ final class AdminQueriesTests {
 		try db.scribeNewEvent(signedEvent: aliceRecentEvent, logLevel: .error)
 		try db.scribeNewEvent(signedEvent: aliceOldEvent, logLevel: .error)
 		try db.scribeNewEvent(signedEvent: bobRecentEvent, logLevel: .error)
+		// alice's kind-1 access-level event below targets application 0, which
+		// bob's event just adopted — grant alice co-tenant membership first.
+		try db.grantApplication(user: alicePublicKey, application: NOSTR_application(RAW_native: 0))
 
 		// one kind-1 access level event (level 3, named "Tier 3")
 		accessLevelEvent = try UnsignedEvent(publicKey: alicePublicKey, tags: [AccessLevelTag(value: RAW_byte(RAW_native: 3)), AccessLevelNameTag(value: Encoded.String("Tier 3"))], application: 0, kind: 1, content: ByteBuffer()).sign(as: aliceSigningKey)

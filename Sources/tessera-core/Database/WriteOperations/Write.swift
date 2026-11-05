@@ -12,7 +12,7 @@ extension TesseraDB {
 	// Scribing new events may change based on the kind of event.
 	// Kind 5 can only be scribed if the referenced deleted event exists.
 	@MDB_transact(.readWrite)
-	public func scribeNewEvent(signedEvent:TesseraSignedEvent, logLevel:Logger.Level) throws {
+	public func scribeNewEvent(signedEvent:TesseraSignedEvent, logLevel:Logger.Level, enforceApplicationMembership: Bool = true) throws {
 		var logger = log
 		logger.logLevel = logLevel
 		
@@ -27,6 +27,15 @@ extension TesseraDB {
 			}
 		} catch LMDBError.notFound {
 			throw AccessLevelError.userDoesNotExist
+		}
+
+		// Application membership gate: once an application has members, only
+		// they may write into it (an empty ACL is adopted by the first
+		// writer). Prevents an unaffiliated peer from buying read access by
+		// writing into someone else's application. Runs after the kind gate so
+		// an unregistered user still gets the user-index error first.
+		if enforceApplicationMembership {
+			try #MDB_transacted(checkApplicationWriteAccess(user: signedEvent.unsignedEvent.publicKey, application: signedEvent.unsignedEvent.application))
 		}
 
 		// Create Event in the Main DB

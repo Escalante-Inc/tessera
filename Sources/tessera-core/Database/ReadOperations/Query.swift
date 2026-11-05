@@ -246,6 +246,10 @@ extension TesseraDB {
 			queriedEvents = Array(queriedEvents.sorted { $0.unsignedEvent.date > $1.unsignedEvent.date }.prefix(Int(limit)))
 		}
 		if let user = user {
+			// Application membership first: drop events from applications the
+			// requesting peer does not belong to, before any other gate, so a
+			// non-member's result set is empty regardless of kind access.
+			queriedEvents = try filterEventsByApplicationMembership(queriedEvents, user: user)
 			let uniqueKinds = Array(Set(queriedEvents.map { $0.unsignedEvent.kind }))
 			guard try checkReadAccess(user: user, kinds: uniqueKinds) else {
 				throw AccessLevelError.invalidReadAccess
@@ -334,8 +338,12 @@ extension TesseraDB {
 		if let limit = filters.first?.limit?.RAW_native() {
 			upToDateEvents = Array(upToDateEvents.sorted { $0.unsignedEvent.date > $1.unsignedEvent.date }.prefix(Int(limit)))
 		}
-		
+
 		if let user = user {
+			// Application membership first: drop events from applications the
+			// requesting peer does not belong to, before any other gate, so a
+			// non-member's result set is empty regardless of kind access.
+			upToDateEvents = try filterEventsByApplicationMembership(upToDateEvents, user: user)
 			let uniqueKinds = Array(Set(upToDateEvents.map { $0.unsignedEvent.kind }))
 			guard try checkReadAccess(user: user, kinds: uniqueKinds) else {
 				throw AccessLevelError.invalidReadAccess

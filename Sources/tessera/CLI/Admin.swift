@@ -1,6 +1,7 @@
 import Foundation
 import ArgumentParser
 import tessera_core
+import nostr_kit_swift
 import bedrock
 import RAW
 import RAW_base64
@@ -19,7 +20,7 @@ extension CLI {
 		static let configuration = CommandConfiguration(
 			commandName:"admin",
 			abstract:"Inspect a tessera relay database (users, stats, peers, transactions).",
-			subcommands:[Users.self, Stats.self, Peers.self, Transactions.self, AccessLevels.self]
+			subcommands:[Users.self, Stats.self, Peers.self, Transactions.self, AccessLevels.self, Apps.self]
 		)
 
 		// MARK: shared helpers
@@ -252,9 +253,109 @@ extension CLI {
 						shortKey(level.author)
 					])
 				}
-				print("Access levels (\(levels.count))")
-				printTable(headers:["LEVEL", "NAME", "CREATED", "AUTHOR"], rows:rows)
+
+			print("Access levels (\(levels.count))")
+			printTable(headers:["LEVEL", "NAME", "CREATED", "AUTHOR"], rows:rows)
+		}
+	}
+
+	/// Per-application membership management: lists applications with their
+	/// authorized members, and grants/revokes membership. The relay enforces
+	/// this ACL on all read paths (REQ queries and live fan-out) and on the
+	/// write path; kinds below 40,000 (all arc data) rely on it exclusively.
+	struct Apps:ParsableCommand {
+		static let configuration = CommandConfiguration(
+			commandName:"apps",
+			abstract:"Manage per-application membership (who may read and write an application's events).",
+			subcommands:[AppsList.self, AppsGrant.self, AppsRevoke.self]
+		)
+
+		static func parseApplication(_ raw:String) throws -> NOSTR_application {
+			guard let value = UInt16(raw) else {
+				throw ValidationError("application must be a number 0-65535, got '\(raw)'")
+			}
+			return NOSTR_application(value)
+		}
+
+		static func parseUserKey(_ raw:String) throws -> PublicKey {
+			do {
+				let bytes = try RAW_base64.decode(raw)
+				guard let key = bytes.withUnsafeBytes({ PublicKey(RAW_decode: $0) }) else {
+					throw ValidationError("invalid public key: '\(raw)'")
+				}
+				return key
+			} catch let error as ValidationError {
+				throw error
+			} catch {
+				throw ValidationError("invalid base64 public key: '\(raw)'")
+			}
+		}
+
+		struct AppsList:ParsableCommand {
+			static let configuration = CommandConfiguration(commandName:"list", abstract:"List applications and their authorized members.")
+
+			@Option(help:"the path to the database directory, defaults to the user's home directory")
+			var databasePath:bedrock.Path = CLI.defaultDBBasePath()
+
+			func run() throws {
+				let db = try CLI.Admin.openAdminDatabase(databasePath)
+				let entries = try db.listApplicationACL()
+				guard !entries.isEmpty else {
+					print("No application memberships defined in \(databasePath.path()).")
+					print("Applications are seeded from existing event authors on relay startup; use 'grant' to add members.")
+					return
+				}
+				var rows:[[String]] = []
+				for entry in entries.sorted(by: { $0.application.RAW_native() < $1.application.RAW_native() }) {
+					let memberList = entry.members.map { shortKey(String(RAW_base64.encode($0))) }.joined(separator: ", ")
+					rows.append([String(entry.application.RAW_native()), "\(entry.members.count)", memberList])
+				}
+				print("Applications (\(entries.count))")
+				printTable(headers:["APP", "MEMBERS", "KEYS"], rows:rows)
+			}
+		}
+
+		struct AppsGrant:ParsableCommand {
+			static let configuration = CommandConfiguration(commandName:"grant", abstract:"Authorize a public key to read and write an application's events.")
+
+			@Option(help:"the path to the database directory, defaults to the user's home directory")
+			var databasePath:bedrock.Path = CLI.defaultDBBasePath()
+
+			@Argument(help:"the application id (0-65535)")
+			var application:String
+
+			@Argument(help:"the peer's base64 public key")
+			var publicKey:String
+
+			func run() throws {
+				let app = try Apps.parseApplication(application)
+				let key = try Apps.parseUserKey(publicKey)
+				let db = try CLI.Admin.openAdminDatabase(databasePath)
+				try db.grantApplication(user: key, application: app)
+				print("Granted application \(app.RAW_native()) to \(String(RAW_base64.encode(key)))")
+			}
+		}
+
+		struct AppsRevoke:ParsableCommand {
+			static let configuration = CommandConfiguration(commandName:"revoke", abstract:"Remove a public key's access to an application's events.")
+
+			@Option(help:"the path to the database directory, defaults to the user's home directory")
+			var databasePath:bedrock.Path = CLI.defaultDBBasePath()
+
+			@Argument(help:"the application id (0-65535)")
+			var application:String
+
+			@Argument(help:"the peer's base64 public key")
+			var publicKey:String
+
+			func run() throws {
+				let app = try Apps.parseApplication(application)
+				let key = try Apps.parseUserKey(publicKey)
+				let db = try CLI.Admin.openAdminDatabase(databasePath)
+				try db.revokeApplication(user: key, application: app)
+				print("Revoked application \(app.RAW_native()) from \(String(RAW_base64.encode(key)))")
 			}
 		}
 	}
+}
 }
