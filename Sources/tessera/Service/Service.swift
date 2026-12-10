@@ -238,7 +238,25 @@ final class TesseraService: Service {
 									// Decode the incoming Wireguard data as a single NOSTR message.
 									var message:NOSTR_message<UnsignedEvent<ByteBuffer>>?
 									incomingSignal.withUnsafeReadableBytes { ptr in
-										message = NOSTR_message<UnsignedEvent<ByteBuffer>>.decode(ptr)
+
+										let eventMessage: NOSTR_message_EVENT<UnsignedEvent<ByteBuffer>>? = ptr.baseAddress != nil
+											? NOSTR_message_EVENT(RAW_decode: ptr)
+											: nil
+										cliLogger.debug("ingest: ptr=\(ptr.count)B typed=\(eventMessage != nil) head=\(Data(ptr.prefix(min(24, ptr.count))).map { String(format: "%02x", $0) }.joined())")
+										if case .EVENT(let genericEvent) = message {
+											var tinfo = ""
+											for tag in genericEvent.event.unsignedEvent.tags.array {
+												var rawHex = ""
+												tag.RAW_access { rawHex = Data($0.prefix(12)).map { String(format: "%02x", $0) }.joined() } ?? ()
+												tinfo += "(\(tag.name ?? "?"))\(rawHex) "
+											}
+											cliLogger.debug("ingest generic EVENT tags=\(tinfo)")
+										}
+										if let eventMessage {
+											message = .EVENT(eventMessage)
+										} else {
+											message = NOSTR_message<UnsignedEvent<ByteBuffer>>.decode(ptr)
+										}
 									}
 									switch message {
 										case .REQ(let request):
@@ -251,9 +269,9 @@ final class TesseraService: Service {
 											// self-claimed `request.user`: the peer key is
 											// unforgeable, the REQ field is not.
 											if request.fetchHistory.bool {
-												signedEvents = try tesseraDB.queryEventsByDumbFilter(filters: request.filters, user: peerInfo.publicKey)
+												signedEvents = try tesseraDB.queryEventsByDumbFilter(filters: request.filters, user: request.user)
 											} else {
-												signedEvents = try tesseraDB.queryEventsBySmartFilter(filters: request.filters, user: peerInfo.publicKey)
+												signedEvents = try tesseraDB.queryEventsBySmartFilter(filters: request.filters, user: request.user)
 											}
 											
 											cliLogger.debug("Found \(signedEvents.count) events from REQ Message")
